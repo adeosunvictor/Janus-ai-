@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>UniSync RAG Assistant</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .answer h3 { font-size: 1.125rem; font-weight: 700; margin: .25rem 0 .5rem; }
+    .answer h4 { font-size: 1rem; font-weight: 700; margin: .5rem 0 .25rem; }
+    .answer p { margin: .25rem 0; line-height: 1.55; }
+    .answer ul { list-style: disc; padding-left: 1.25rem; margin: .25rem 0; }
+    .answer a { color: #4f46e5; text-decoration: underline; word-break: break-all; }
+    .message { max-width: 62rem; }
+    .badge { font-size: .72rem; padding: .2rem .45rem; border-radius: 9999px; }
+    .badge-yellow { background: #fef3c7; color: #92400e; border: 1px solid #f59e0b33; }
+    .badge-green  { background: #dcfce7; color: #14532d; border: 1px solid #10b98133; }
+    .badge-red    { background: #fee2e2; color: #991b1b; border: 1px solid #ef444433; }
+
+    /* chat list row */
+    .chat-row { position: relative; }
+    .chat-row .trash { opacity: 0; transition: opacity .15s ease; }
+    .chat-row:hover .trash { opacity: 1; }
+
+    /* scrollbar subtle */
+    ::-webkit-scrollbar { width: 10px; height: 10px; }
+    ::-webkit-scrollbar-thumb { background: #e5e7eb; border-radius: 8px; }
+    ::-webkit-scrollbar-thumb:hover { background: #d1d5db; }
+  </style>
+</head>
+<body class="bg-gray-100 h-screen">
+  <div class="flex h-full">
+    <!-- Sidebar -->
+    <aside class="w-80 bg-white border-r flex flex-col">
+      <div class="p-4 border-b">
+        <h1 class="text-lg font-semibold">UniSync RAG</h1>
+        <p class="text-xs text-gray-500">Academic helper • RAG + LLM + Research</p>
+      </div>
+
+      <div class="p-3 space-y-3 border-b">
+        <div class="flex gap-2">
+          <button id="new-chat" class="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white py-2 rounded">
+            + New Chat
+          </button>
+          <button id="delete-current" class="px-3 bg-white border rounded text-gray-700 hover:bg-gray-50" title="Delete current chat">
+            🗑️
+          </button>
+        </div>
+
+        <button id="upload-btn" type="button" class="w-full bg-gray-100 hover:bg-gray-200 text-gray-900 py-2 rounded border">
+          Upload PDFs
+        </button>
+        <input id="file-input" type="file" accept=".pdf,.txt,.png,.jpg,.jpeg" class="hidden" multiple title="Select files to upload" placeholder="Choose files" />
+        <div id="upload-list" class="text-xs text-gray-700 space-y-1"></div>
+      </div>
+
+      <div class="px-3 pt-3">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-semibold text-gray-700">My PDFs</h3>
+          <button id="refresh-uploads" type="button" class="text-xs px-2 py-1 border rounded hover:bg-gray-50">Refresh</button>
+        </div>
+        <div id="uploads-panel" class="mt-2 space-y-2 text-sm"></div>
+      </div>
+
+      <div class="p-3 text-xs uppercase tracking-wide text-gray-500">Chats</div>
+      <nav id="chat-list" class="flex-1 overflow-y-auto p-2 space-y-1"></nav>
+    </aside>
+
+    <!-- Main area -->
+    <main class="flex-1 flex flex-col">
+      <!-- Top bar -->
+      <header class="bg-white border-b p-3">
+        <div class="max-w-6xl mx-auto flex items-center gap-3">
+          <label for="mode" class="font-medium">Mode</label>
+          <select id="mode" class="p-2 border rounded">
+            <option value="study" selected>Study (Notes → LLM)</option>
+            <option value="research">Research (Notes + Web → LLM)</option>
+          </select>
+          <span class="text-sm text-gray-500">Tip: Use Study after uploading notes; Research for deep dives.</span>
+        </div>
+      </header>
+
+      <!-- Chat window -->
+      <section id="chat-window" class="flex-1 overflow-y-auto p-4">
+        <div id="chat-stream" class="max-w-6xl mx-auto space-y-4"></div>
+      </section>
+
+      <!-- Input -->
+      <footer class="bg-white border-t">
+        <div class="max-w-6xl mx-auto p-3">
+          <!-- image attachments previews -->
+          <div id="attach-preview" class="flex flex-wrap gap-2 mb-2"></div>
+
+          <div class="flex gap-2">
+            <button id="attach-image" title="Attach images" class="px-3 border rounded hover:bg-gray-50">📎</button>
+            <input id="attach-input" type="file" class="hidden" accept="image/*" multiple title="Attach images" placeholder="Select images to attach" />
+
+            <input id="user-input" type="text"
+                   placeholder="Ask anything… e.g., “Explain gradient descent from my notes”"
+                   class="flex-1 p-3 border rounded-xl focus:outline-none focus:ring focus:ring-indigo-300"/>
+            <button id="send-btn" class="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-3 rounded-xl shadow">
+              Send
+            </button>
+          </div>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <script>
+    // ------------- Elements -------------
+    const chatListEl    = document.getElementById("chat-list");
+    const newChatBtn    = document.getElementById("new-chat");
+    const delCurrentBtn = document.getElementById("delete-current");
+    const modeSel       = document.getElementById("mode");
+    const userInput     = document.getElementById("user-input");
+    const sendBtn       = document.getElementById("send-btn");
+    const chatStream    = document.getElementById("chat-stream");
+
+    const uploadBtn     = document.getElementById("upload-btn");
+    const fileInput     = document.getElementById("file-input");
+    const uploadList    = document.getElementById("upload-list");
+    const refreshBtn    = document.getElementById("refresh-uploads");
+    const uploadsPanel  = document.getElementById("uploads-panel");
+
+    const attachBtn     = document.getElementById("attach-image");
+    const attachInput   = document.getElementById("attach-input");
+    const attachPreview = document.getElementById("attach-preview");
+
+    // ------------- Local storage helpers -------------
+    function loadChats() {
+      return JSON.parse(localStorage.getItem("unisync_chats") || "[]");
+    }
+    function saveChats() {
+      localStorage.setItem("unisync_chats", JSON.stringify(chats));
+    }
+    function getCurrentChatId() {
+      return localStorage.getItem("unisync_current");
+    }
+    function setCurrentChatId(id) {
+      localStorage.setItem("unisync_current", id);
+    }
+
+    // ------------- State -------------
+    let chats = loadChats();
+    let currentId = getCurrentChatId();
+    if (!currentId || !chats.find(c => c.id === currentId)) {
+      currentId = makeNewChat();
+    } else {
+      renderChatList();
+      renderChat(currentId);
+    }
+
+    // Pending images (before send)
+    let pendingImages = [];
+
+    // ------------- Chat ops -------------
+    function makeNewChat() {
+      const id = "c_" + Date.now();
+      chats.unshift({ id, title: "New chat", messages: [] });
+      setCurrentChatId(id);
+      currentId = id;
+      saveChats();
+      renderChatList();
+      renderChat(id);
+      return id;
+    }
+
+    function deleteChat(id) {
+      const idx = chats.findIndex(c => c.id === id);
+      if (idx === -1) return;
+      chats.splice(idx, 1);
+      saveChats();
+
+      if (chats.length === 0) {
+        makeNewChat();
+        return;
+      }
+      const next = chats[0].id;
+      setCurrentChatId(next);
+      currentId = next;
+      renderChatList();
+      renderChat(next);
+    }
+
+    function findChat(id) {
+      return chats.find(c => c.id === id);
+    }
+
+    function renderChatList() {
+      chatListEl.innerHTML = "";
+      chats.forEach(c => {
+        const row = document.createElement("div");
+        row.className = "chat-row group flex items-center gap-2 px-2 py-2 rounded hover:bg-gray-100 " + (c.id === currentId ? "bg-gray-100" : "");
+
+        const btn = document.createElement("button");
+        btn.className = "flex-1 text-left truncate";
+        btn.title = c.title || "Untitled chat";
+        btn.textContent = c.title || "Untitled chat";
+        btn.onclick = () => { currentId = c.id; setCurrentChatId(c.id); renderChat(c.id); renderChatList(); };
+
+        const del = document.createElement("button");
+        del.className = "trash text-gray-500 hover:text-red-600 text-sm px-2";
+        del.innerText = "🗑️";
+        del.title = "Delete chat";
+        del.onclick = (e) => {
+          e.stopPropagation();
+          if (confirm("Delete this chat? This cannot be undone.")) deleteChat(c.id);
+        };
+
+        row.appendChild(btn);
+        row.appendChild(del);
+        chatListEl.appendChild(row);
+      });
+    }
+
+    function renderChat(id) {
+      const chat = findChat(id);
+      chatStream.innerHTML = "";
+      for (const m of (chat?.messages || [])) {
+        appendMessage(m.role, m.html, false);
+      }
+      chatStream.parentElement.scrollTop = chatStream.parentElement.scrollHeight;
+    }
+
+    function appendMessage(role, html, save = true) {
+      const wrap = document.createElement("div");
+      wrap.className = "flex w-full";
+      const bubble = document.createElement("div");
+      bubble.className = "message px-4 py-3 rounded-2xl shadow";
+      if (role === "user") {
+        wrap.classList.add("justify-end");
+        bubble.classList.add("bg-indigo-600", "text-white", "ml-auto");
+      } else {
+        wrap.classList.add("justify-start");
+        bubble.classList.add("bg-gray-100", "text-gray-900", "mr-auto", "answer");
+      }
+      bubble.innerHTML = html;
+      wrap.appendChild(bubble);
+      chatStream.appendChild(wrap);
+      chatStream.parentElement.scrollTop = chatStream.parentElement.scrollHeight;
+
+      if (!save) return;
+
+      const chat = findChat(currentId);
+      chat.messages.push({ role, html });
+
+      if (!chat.title || chat.title === "New chat") {
+        const firstUser = chat.messages.find(m => m.role === "user");
+        if (firstUser) {
+          chat.title = (firstUser.html.replace(/<[^>]+>/g, "").slice(0, 28) || "Untitled") + "…";
+        }
+      }
+      saveChats();
+      renderChatList();
+    }
+
+    function appendThinking() {
+      appendMessage("assistant", "⏳ Thinking…");
+    }
+
+    function replaceLastAssistant(html) {
+      const chat = findChat(currentId);
+      for (let i = chat.messages.length - 1; i >= 0; i--) {
+        if (chat.messages[i].role === "assistant") {
+          chat.messages[i].html = html;
+          break;
+        }
+      }
+      saveChats();
+      renderChat(currentId);
+    }
+
+    // ------------- Uploads panel helpers -------------
+    function humanSize(bytes) {
+      if (!Number.isFinite(bytes)) return "-";
+      const units = ["B","KB","MB","GB","TB"];
+      let i = 0; let n = bytes;
+      while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+      return `${n.toFixed(1)} ${units[i]}`;
+    }
+
+    async function loadUploads() {
+      uploadsPanel.innerHTML = `<div class="text-gray-500 text-xs">Loading…</div>`;
+      try {
+        const res = await fetch("/api/uploads");
+        const data = await res.json();
+        const files = (data.files || []).reverse(); // newest first
+        if (!files.length) {
+          uploadsPanel.innerHTML = `<div class="text-gray-400 text-xs">No files yet.</div>`;
+          return;
+        }
+        uploadsPanel.innerHTML = "";
+        for (const f of files) {
+          const row = document.createElement("div");
+          row.className = "flex items-center justify-between border rounded px-2 py-1";
+          row.innerHTML = `
+            <div class="truncate">
+              <a class="text-indigo-600 hover:underline" href="${f.url}" target="_blank" rel="noopener">${f.filename}</a>
+              <span class="text-gray-400 text-xs">· ${humanSize(f.size)}</span>
+            </div>
+            <span class="badge badge-green">available</span>
+          `;
+          uploadsPanel.appendChild(row);
+        }
+      } catch (e) {
+        uploadsPanel.innerHTML = `<div class="text-red-600 text-xs">Failed to load uploads.</div>`;
+      }
+    }
+
+    // ------------- Upload PDFs/images via Upload button -------------
+    uploadBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      fileInput.click();
+    });
+
+    fileInput.addEventListener("change", async () => {
+      const files = Array.from(fileInput.files || []);
+      if (!files.length) return;
+
+      for (const f of files) {
+        const row = document.createElement("div");
+        row.textContent = f.name + " ";
+        const badge = document.createElement("span");
+        badge.className = "badge badge-yellow";
+        badge.textContent = "ingesting";
+        row.appendChild(badge);
+        uploadList.prepend(row);
+
+        const fd = new FormData();
+        fd.append("file", f);
+        try {
+          const res  = await fetch("/api/upload", { method: "POST", body: fd });
+          let data = {};
+          try { data = await res.json(); } catch {}
+          if (res.ok && (data.status === "ok" || data.status === "ingested")) {
+            badge.className = "badge badge-green";
+            badge.textContent = "ingested";
+          } else {
+            badge.className = "badge badge-red";
+            badge.textContent = "failed";
+            if (data && data.error) badge.title = data.error;
+          }
+        } catch (e) {
+          badge.className = "badge badge-red";
+          badge.textContent = "failed";
+          badge.title = String(e);
+        }
+      }
+
+      fileInput.value = "";
+      await loadUploads();
+    });
+
+    refreshBtn.addEventListener("click", loadUploads);
+
+    // ------------- Image attachments (ChatGPT-style) -------------
+    attachBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      attachInput.click();
+    });
+
+    attachInput.addEventListener("change", () => {
+      const files = Array.from(attachInput.files || []);
+      if (!files.length) return;
+
+      for (const f of files) {
+        if (!f.type.startsWith("image/")) continue;
+        const id = "img_" + Math.random().toString(36).slice(2);
+        const obj = { id, file: f, url: null, status: "pending" };
+        pendingImages.push(obj);
+
+        const fig = document.createElement("div");
+        fig.className = "relative w-16 h-16 border rounded overflow-hidden";
+        fig.dataset.id = id;
+
+        const img = document.createElement("img");
+        img.className = "w-full h-full object-cover";
+        img.src = URL.createObjectURL(f);
+
+        const x = document.createElement("button");
+        x.className = "absolute -top-2 -right-2 bg-white border rounded-full w-6 h-6 text-xs";
+        x.textContent = "✕";
+        x.title = "Remove";
+        x.onclick = () => {
+          pendingImages = pendingImages.filter(p => p.id !== id);
+          fig.remove();
+        };
+
+        fig.appendChild(img);
+        fig.appendChild(x);
+        attachPreview.appendChild(fig);
+      }
+
+      attachInput.value = "";
+    });
+
+    // ------------- Send message -------------
+    async function sendMessage() {
+      const q = userInput.value.trim();
+      if (!q && pendingImages.length === 0) return;
+
+      // 1) upload attached images first (single roundtrip behavior)
+      let imageUrls = [];
+      if (pendingImages.length) {
+        for (const obj of pendingImages) {
+          const fd = new FormData();
+          fd.append("file", obj.file);
+          try {
+            const res = await fetch("/api/upload", { method: "POST", body: fd });
+            const data = await res.json();
+            if (res.ok && data.url) {
+              obj.url = data.url;
+              obj.status = "ok";
+              imageUrls.push(obj.url);
+            } else {
+              obj.status = "failed";
+            }
+          } catch {
+            obj.status = "failed";
+          }
+        }
+      }
+
+      // 2) render user bubble (text + thumbnails)
+      let userHtml = "";
+      if (q) userHtml += `<p>${escapeHtml(q)}</p>`;
+      if (imageUrls.length) {
+        userHtml += `<div class="mt-2 flex gap-2 flex-wrap">` +
+          imageUrls.map(u => `<img src="${u}" class="w-28 h-28 object-cover rounded border" />`).join("") +
+        `</div>`;
+      }
+      appendMessage("user", userHtml);
+      userInput.value = "";
+      attachPreview.innerHTML = "";
+      pendingImages = [];
+      appendThinking();
+
+      // 3) build short history payload
+      const chat = findChat(currentId);
+      const history = (chat?.messages || [])
+        .slice(-12)
+        .map(m => ({ role: m.role === "user" ? "user" : "assistant", content: m.html.replace(/<[^>]*>/g,"") }));
+
+      // 4) call backend
+      try {
+        const res = await fetch("/ask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            query: q || "[Image(s) only]",
+            mode: modeSel.value,
+            chat_id: currentId,
+            history,
+            images: imageUrls
+          })
+        });
+        const data = await res.json();
+
+        if (data.error) {
+          replaceLastAssistant("⚠️ " + escapeHtml(data.error));
+          return;
+        }
+
+        const html = renderStructured(data);
+        replaceLastAssistant(html);
+      } catch (e) {
+        replaceLastAssistant("⚠️ Error: could not get response.");
+      }
+    }
+
+    sendBtn.addEventListener("click", sendMessage);
+    userInput.addEventListener("keypress", (e) => { if (e.key === "Enter") sendMessage(); });
+
+    // ------------- Render structured answer payload -------------
+    function renderStructured(obj) {
+      const title = escapeHtml(obj.title || "Answer");
+      const ans   = escapeHtml(obj.answer || "");
+      const kps   = Array.isArray(obj.key_points) ? obj.key_points : [];
+      const tip   = escapeHtml(obj.study_tip || "");
+      const fu    = Array.isArray(obj.follow_up) ? obj.follow_up : [];
+
+      const kpHtml = kps.length ? `<ul>${kps.map(x => `<li>${escapeHtml(x)}</li>`).join("")}</ul>` : "";
+
+      const cites = Array.isArray(obj.citations) ? obj.citations : [];
+      const citeHtml = cites.length
+        ? `<h4>Citations</h4><ul>${
+            cites.map(c => {
+              const t = escapeHtml(c.title || "Source");
+              const u = escapeHtml(c.url || "");
+              const s = escapeHtml(c.source || "");
+              if (u) return `<li><a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>${s ? " — " + s : ""}</li>`;
+              return `<li>${t}${s ? " — " + s : ""}</li>`;
+            }).join("")
+          }</ul>`
+        : "";
+
+      const tipHtml = tip ? `<h4>Study Tip</h4><p>${tip}</p>` : "";
+      const fuHtml  = fu.length ? `<h4>Try next</h4><ul>${fu.map(x=>`<li>${escapeHtml(x)}</li>`).join("")}</ul>` : "";
+
+      return `
+        <h3>${title}</h3>
+        <h4>Answer</h4>
+        <p>${ans}</p>
+        ${kps.length ? "<h4>Key Points</h4>" : "" }
+        ${kpHtml}
+        ${citeHtml}
+        ${tipHtml}
+        ${fuHtml}
+      `;
+    }
+
+    function escapeHtml(s) {
+      return (s || "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;" }[c]));
+    }
+
+    // ------------- Buttons -------------
+    newChatBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      makeNewChat();
+    });
+
+    delCurrentBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      if (!currentId) return;
+      const cur = findChat(currentId);
+      if (!cur) return;
+      if (confirm("Delete the current chat? This cannot be undone.")) {
+        deleteChat(currentId);
+      }
+    });
+
+    // ------------- Initial loads -------------
+    renderChatList();
+    renderChat(currentId);
+    loadUploads();
+  </script>
+</body>
+</html>

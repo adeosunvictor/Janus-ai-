@@ -1,0 +1,28 @@
+# Web / API
+flask==3.0.3
+werkzeug==3.0.3
+flask-cors==4.0.1
+python-dotenv==1.0.1
+requests==2.32.3
+
+# LangChain + Vector store
+langchain==0.2.12
+langchain-community==0.2.11
+langchain-huggingface==0.0.3
+langchain-google-genai==1.0.6
+faiss-cpu==1.8.0.post5
+
+# Embeddings (HF local) + deps
+sentence-transformers==2.7.0
+transformers==4.44.2
+torch==2.3.1
+numpy==1.26.4
+
+# PDF / OCR
+pymupdf==1.24.9
+Pillow==10.4.0
+pytesseract==0.3.10
+
+# Google Generative AI client (used by rag.py)
+google-genai==0.6.0
+
